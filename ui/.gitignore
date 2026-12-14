@@ -1,0 +1,6 @@
+node_modules/
+dist/
+target/
+# views are derived from engine outputs (tools/view.sh); regenerate instead of committing
+data/
+tsconfig.tsbuildinfo

@@ -210,7 +210,7 @@ impl Core {
                 let pr = px / fee;
                 let mut s = h * mk.rural.offered_at(pr, dth) + sellers;
                 for st in &mk.storers {
-                    if st.stock > 0.0 && st.sell_floor() <= pr {
+                    if st.stock > 0.0 && self.storer_floor(mi, st) <= pr {
                         s += st.stock;
                     }
                 }
@@ -1240,7 +1240,8 @@ impl Core {
         let Some(mi) = self.mi(m.loc, g) else { return };
         let res = m.reservation;
         let n = self.markets[mi].storers.len();
-        let mut order: Vec<(usize, f64)> = (0..n).map(|i| (i, self.markets[mi].storers[i].bid())).collect();
+        let mut order: Vec<(usize, f64)> =
+            (0..n).map(|i| (i, self.storer_bid(mi, &self.markets[mi].storers[i]))).collect();
         order.sort_by(|a, b| b.1.partial_cmp(&a.1).expect("NaN teklif"));
         for (i, b) in order {
             let left = m.qty - m.contract_left();
@@ -1256,6 +1257,10 @@ impl Core {
             let fee = pymath::round(pay * self.cfg.kapan_fee) as f64;
             let duty = if self.entry_duty() { 0.0 } else { pymath::round((pay - fee) * CUSTOMS) as f64 };
             self.markets[mi].storers[i].cash -= pay;
+            if let Some(bk) = self.markets[mi].storers[i].firm.as_mut() {
+                bk.life.con_q += q;
+                bk.life.con_v += pay;
+            }
             self.ledger.money_sink("contract_fee", fee);
             self.ledger.money_sink("customs", duty);
             let net = pay - fee - duty;
@@ -1284,6 +1289,10 @@ impl Core {
             }
             let d = min(c.1, avail);
             self.markets[mi].storers[c.0].receive(d, c.2 * d);
+            if let Some(bk) = self.markets[mi].storers[c.0].firm.as_mut() {
+                bk.life.con_del += d;
+                bk.basis += c.2 * d;
+            }
             m.qty -= d;
             c.1 -= d;
             avail -= d;
@@ -1302,6 +1311,10 @@ impl Core {
             let d = min(c.1, max(m.qty, 0.0));
             if d > 0.0 {
                 self.markets[mi].storers[c.0].receive(d, c.2 * d);
+                if let Some(bk) = self.markets[mi].storers[c.0].firm.as_mut() {
+                    bk.life.con_del += d;
+                    bk.basis += c.2 * d;
+                }
                 m.qty -= d;
             }
         }

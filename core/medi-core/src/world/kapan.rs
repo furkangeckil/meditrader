@@ -15,9 +15,67 @@ enum Who {
     Pool(usize),
     PInput(usize),
     Farm,
+    /// AT-T6: the world beyond the map (seller at the import price, buyer at the export price)
+    ExtSell,
+    ExtBuy,
 }
 
 impl Core {
+    /// AT-A (`storer_cs`, Claude; competitive storage after Williams & Wright 1991, Deaton & Laroque 1992 ⚠️): the value
+    /// of holding one unit is the expected price at the end of the holding period, discounted for spoilage and
+    /// interest, net of the kapan fee. The storer buys below it and sells above it (half its margin each side).
+    /// Harvest goods: held to the next harvest; end-of-season price = usual price (12-month median kapan price,
+    /// public) x (1 + carry/2) x this year's harvest effect (harvest ratio^(1/elasticity), clamped to [1/2, 2]).
+    /// Other goods: 90-day buffer at the usual price. None = flag off or no 12-month price record yet.
+    pub fn storer_value(&self, mi: usize, st: &crate::market::Storer) -> Option<f64> {
+        if !self.cfg.storer_cs {
+            return None;
+        }
+        let h = self.firm_px.get(mi)?;
+        if h.len() < 12 {
+            return None;
+        }
+        let usual = pymath::np_median(h);
+        let mk = &self.markets[mi];
+        let k = mk.cfg.farm_spoilage_per_day + self.cfg.bond_rate / 365.0;
+        let (pend, t) = if goods5(mk.good()).kind == crate::consts::GoodKind::Harvest {
+            let hr = mk.harvest_ratio.unwrap_or(1.0);
+            let eff = min(2.0, max(0.5, pow(hr, 1.0 / mk.cfg.elasticity)));
+            (usual * (1.0 + st.carry_per_year / 2.0) * eff, mk.days_to_harvest() as f64)
+        } else {
+            (usual, 90.0)
+        };
+        Some(pend * pymath::exp(-k * t) / (1.0 + self.cfg.kapan_fee))
+    }
+
+    /// Storer's kapan bid. AT-T9 (`storer_buy_low`, Claude ⚠️): never above its normal price less half the margin
+    /// (buy cheap after the harvest, not at dearth prices); off = the old bid (fair price, which a bad harvest lifts up to 3x).
+    pub fn storer_bid(&self, mi: usize, st: &crate::market::Storer) -> f64 {
+        if let Some(v) = self.storer_value(mi, st) {
+            return v / (1.0 + st.margin / 2.0);
+        }
+        if self.cfg.storer_buy_low {
+            min(st.bid(), st.normal / (1.0 + st.margin / 2.0))
+        } else {
+            st.bid()
+        }
+    }
+
+    /// Storer's ask floor. AT-T10 (`storer_cost_floor`, Claude ⚠️): not below the purchase cost of its stock plus the
+    /// kapan fee and half its margin (a winding-down storer liquidates separately); off = the old floor (fair price).
+    pub fn storer_floor(&self, mi: usize, st: &crate::market::Storer) -> f64 {
+        if let Some(v) = self.storer_value(mi, st) {
+            return v * (1.0 + st.margin / 2.0);
+        }
+        let f = st.sell_floor();
+        match &st.firm {
+            Some(b) if self.cfg.storer_cost_floor && st.stock > 1e-9 && b.basis > 0.0 => {
+                max(f, b.basis / st.stock * (1.0 + self.cfg.kapan_fee) * (1.0 + st.margin / 2.0))
+            }
+            _ => f,
+        }
+    }
+
     /// Lerner rule under logit competition mu_i = 1/(eps_i - 1) (Anderson, de Palma & Thisse 1992).
     pub fn set_markups(&mut self, mi: usize) {
         let cfg = &self.cfg;
@@ -49,7 +107,7 @@ impl Core {
         let mut out = Vec::new();
         for (k, &m) in LEVELS.iter().enumerate() {
             let q = gaps[k] - if k + 1 < gaps.len() { gaps[k + 1] } else { 0.0 };
-            if q > 1e-9 {
+            if q > 1e-9 && m <= self.cfg.bid_cap {
                 out.push((rf * m, q));
             }
         }
@@ -170,8 +228,9 @@ impl Core {
         let order = [Good::WHT, Good::BRL, Good::OIL, Good::WIN, Good::CLC, Good::CLF, Good::PEP];
         let mut want = [0.0f64; 7];
         let widx = |g: Good| order.iter().position(|&x| x == g).unwrap();
+        let fy = self.hh_budget_factor(port);
         for (ki, k) in self.cls[port].iter().enumerate() {
-            let y = max(self.income_ref[port][ki], 0.0);
+            let y = max(self.income_ref[port][ki] * fy, 0.0);
             let cer: Vec<(usize, f64)> =
                 [Good::WHT, Good::BRL].iter().enumerate().filter_map(|(j, &c)| pr(c).map(|p| (j, p))).collect();
             let den = pymath::sum(cer.iter().map(|&(j, p)| k.a[j] * pow(p, 1.0 - sig)));
@@ -203,7 +262,39 @@ impl Core {
         }
         for (wi, &g) in order.iter().enumerate() {
             let Some(mi) = self.mi(port, g) else { continue };
+            let h = self.cfg.h_share(port, g);
+            if h > 0.0 {
+                // AT-T2: the hinterland delivers off-market, scaled by the port's harvest (none = off-map hinterland, 1)
+                let ratio = min(2.0, self.markets[mi].harvest_ratio.unwrap_or(1.0));
+                want[wi] = max(0.0, want[wi] - h * self.local_cons[port][g.idx()] * ratio);
+            }
+            // AT-T5: cloth is a semi-durable household stock (stock adjustment, Houthakker & Taylor 1970 ⚠️)
+            let ci = match g {
+                Good::CLC => Some(0),
+                Good::CLF => Some(1),
+                _ => None,
+            };
+            let cloth = match (ci, self.cfg.cloth_life) {
+                (Some(ci), Some(life)) => Some((ci, 1.0 / life[ci])),
+                _ => None,
+            };
+            if let Some((ci, dep)) = cloth {
+                if self.cloth_stock.len() < consts::n_ports() {
+                    self.cloth_stock.resize(consts::n_ports(), [-1.0; 2]);
+                }
+                let target = want[wi] / dep; // stock whose wear equals the LES flow at today's prices
+                let s = &mut self.cloth_stock[port.idx()][ci];
+                if *s < 0.0 {
+                    *s = target;
+                }
+                want[wi] = max(0.0, dep * *s + (target - *s) / self.cfg.cloth_adjust_days);
+            }
             let (b, paid) = self.buy_compete(mi, want[wi]);
+            self.hh_paid(port, paid);
+            if let Some((ci, dep)) = cloth {
+                let s = &mut self.cloth_stock[port.idx()][ci];
+                *s += b - dep * *s;
+            }
             self.ledger.money_source("urban_consumers", paid);
             self.ledger.goods_sink(g, "consumption", b);
         }
@@ -299,11 +390,12 @@ impl World {
                 // K-041: a storer winding down liquidates over ~30 days, accepting down to half the last price ⚠️
                 sells.push((0.5 * last_px, min(st.stock, max(1.0, st.stock / 30.0)), Who::Storer(ti)));
             } else if st.stock > 0.0 {
-                sells.push((st.sell_floor(), st.stock, Who::Storer(ti)));
+                sells.push((c.storer_floor(mi, st), st.stock, Who::Storer(ti)));
             }
-            let q = st.buy_room(st.bid());
+            let b = c.storer_bid(mi, st);
+            let q = st.buy_room(b);
             if q > 0.0 {
-                buys.push((st.bid(), q, Who::Storer(ti)));
+                buys.push((b, q, Who::Storer(ti)));
             }
         }
         for (i, m) in self.merchants.iter().enumerate() {
@@ -351,6 +443,16 @@ impl World {
                 if q > 0.0 {
                     buys.push((maxp, q, Who::PInput(pli)));
                 }
+            }
+        }
+        if let Some(o) = c.cfg.outside.iter().find(|o| o.good == g && o.port == p.name()) {
+            let q = o.cap * max(c.local_cons[p][g.idx()], c.demand(p, g));
+            let r = goods5(g).reff;
+            if o.imp > 0.0 && q > 0.0 {
+                sells.push((o.imp * r, q, Who::ExtSell));
+            }
+            if o.exp > 0.0 && q > 0.0 {
+                buys.push((o.exp * r, q, Who::ExtBuy));
             }
         }
         let rural = &c.markets[mi].rural;
@@ -410,6 +512,7 @@ impl World {
                 Who::Storer(i) => c.markets[mi].storers[i].cash,
                 Who::MBuy(i) => self.merchants[i].cash,
                 Who::PInput(i) => c.pools[i].1.cash,
+                Who::ExtBuy => f64::INFINITY,
                 _ => unreachable!(),
             };
             let cost = min(pymath::round(qq * price) as f64, cash);
@@ -435,6 +538,11 @@ impl World {
                     let s = &mut c.markets[mi].storers[i];
                     s.cash -= cost;
                     s.receive(qq, cost);
+                    if let Some(b) = s.firm.as_mut() {
+                        b.life.buy_q += qq;
+                        b.life.buy_v += cost;
+                        b.basis += cost;
+                    }
                 }
                 Who::MBuy(i) => {
                     let m = &mut self.merchants[i];
@@ -450,6 +558,10 @@ impl World {
                     let pl = &mut c.pools[i].1;
                     pl.cash -= cost;
                     *pl.input_mut(g) += qq;
+                }
+                Who::ExtBuy => {
+                    c.ledger.money_source("export", cost);
+                    c.ledger.goods_sink(g, "export", qq);
                 }
                 _ => unreachable!(),
             }
@@ -496,8 +608,15 @@ impl World {
                 }
                 Who::Storer(i) => {
                     let s = &mut c.markets[mi].storers[i];
+                    if let Some(b) = s.firm.as_mut() {
+                        b.basis -= if s.stock > 0.0 { b.basis * min(1.0, qq / s.stock) } else { b.basis };
+                    }
                     s.stock -= qq;
                     s.cash += net;
+                    if let Some(b) = s.firm.as_mut() {
+                        b.life.sell_q += qq;
+                        b.life.sell_v += net;
+                    }
                 }
                 Who::MSell(i) => {
                     // S-028: if customs is charged on landing, it is not charged again on sale
@@ -519,6 +638,10 @@ impl World {
                     let pl = &mut c.pools[i].1;
                     pl.output -= qq;
                     pl.cash += net;
+                }
+                Who::ExtSell => {
+                    c.ledger.goods_source(g, "import", qq);
+                    c.ledger.money_sink("import", net);
                 }
                 _ => unreachable!(),
             }

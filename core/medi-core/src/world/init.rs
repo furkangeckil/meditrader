@@ -77,7 +77,7 @@ fn class_shares(p: Port, k: usize) -> [f64; N_CATS] {
     sh
 }
 
-fn plan(ports: &[Port], goods: &[Good]) -> Plan0 {
+fn plan(cfg: &Config, ports: &[Port], goods: &[Good]) -> Plan0 {
     let rf = |g: Good| goods5(g).reff;
     let mut l: PortMap<[f64; N_GOODS]> = PortMap::default();
     let mut income_ref = PortMap::default();
@@ -97,6 +97,12 @@ fn plan(ports: &[Port], goods: &[Good]) -> Plan0 {
         l.set(p, lp);
     }
     let local_cons = l.clone();
+    // M3-T2: the hinterland's share is outside the modelled market (demand, farms, fleet plan all scale by 1 - h)
+    for &p in ports {
+        for &g in goods {
+            l[p][g.idx()] *= 1.0 - cfg.h_share(p, g);
+        }
+    }
     let mut pool_target = Vec::new();
     for ((p, g), served) in map::get().pools.iter() {
         let (p, g) = (*p, *g);
@@ -312,7 +318,7 @@ impl World {
         }
         let port_list: Vec<Port> = cfg.ports.clone().unwrap_or_else(|| Port::all().to_vec());
         let good_list: Vec<Good> = cfg.goods.clone().unwrap_or_else(|| Good::ALL.to_vec());
-        let pl = plan(&port_list, &good_list);
+        let pl = plan(&cfg, &port_list, &good_list);
         let days = consts::shortest_days();
 
         // --- _build_markets
@@ -514,6 +520,14 @@ impl World {
             storer_tpl: Vec::new(),
             firm_log: Vec::new(),
             firm_px: Vec::new(),
+            storer_entry_log: Vec::new(),
+            storer_exit_log: Vec::new(),
+            storer_agg: Vec::new(),
+            cloth_stock: Vec::new(),
+            hh_cash: Vec::new(),
+            cap_pool: Vec::new(),
+            circ_prev: Default::default(),
+            circuit_log: Vec::new(),
             px_log: Vec::new(),
             rr_log: Vec::new(),
             courier_q: Vec::new(),

@@ -202,10 +202,15 @@ impl Core {
             }
             let excess = med - (cfg.bond_rate + cfg.risk_premium);
             if excess > 0.0 && n < cfg.max_shops && self.rng.get("shop_entry_exit").random() < min(1.0, excess / 0.10) {
-                let mk = &mut self.markets[mi];
+                let mk = &self.markets[mi];
                 let t = mk.shops[0].clone();
                 let rr = pymath::np_mean(&mk.shops.iter().map(|s| s.request_rate).collect::<Vec<_>>()) / (n + 1) as f64;
-                let cash = (pymath::int(2.0 * t.target_cover_days * rr * (n + 1) as f64 * t.cost_ref) + 1) as f64;
+                let px = if cfg.shop_entry_ref { goods5(g).reff } else { t.cost_ref };
+                let cash = (pymath::int(2.0 * t.target_cover_days * rr * (n + 1) as f64 * px) + 1) as f64;
+                if self.draw_capital(p, cash, true) <= 0.0 {
+                    continue;
+                }
+                let mk = &mut self.markets[mi];
                 let req_price = pymath::np_mean(&mk.shops.iter().map(|s| s.req_price).collect::<Vec<_>>());
                 let mut ns = t.clone();
                 ns.tag = usize::MAX; // new object
@@ -255,9 +260,13 @@ impl Core {
                 i += 1;
             }
         }
-        if mk.shops.is_empty() {
+        if self.markets[mi].shops.is_empty() {
             if let Some(t) = template {
-                let cash = (pymath::int(2.0 * t.target_cover_days * dem * quote) + 1) as f64;
+                let px = if self.cfg.shop_entry_ref { goods5(g).reff } else { quote };
+                let want = (pymath::int(2.0 * t.target_cover_days * dem * px) + 1) as f64;
+                // AT-C: the replacement shop opens with what the local capital pool can give (old rule: all of it)
+                let cash = self.draw_capital(p, want, false);
+                let mk = &mut self.markets[mi];
                 let mut ns = t.clone();
                 ns.tag = usize::MAX; // new object
                 ns.id = format!("sk{}r", self.shop_entries);
@@ -282,6 +291,7 @@ impl Core {
                 self.shop_entries += 1;
             }
         }
+        let mk = &mut self.markets[mi];
         let z = pymath::sum(mk.shops.iter().map(|x| x.share));
         let z = if z == 0.0 { 1.0 } else { z };
         for x in mk.shops.iter_mut() {

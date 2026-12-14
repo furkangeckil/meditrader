@@ -10,6 +10,7 @@
 //! departed + Core). Functions working on one merchant live on `Core` and take `&mut M5`; functions that walk the
 //! merchant list live on `World`. If a Python function reads the merchant list, it is on `World` here.
 
+mod circuit;
 pub mod diag;
 mod entry;
 mod finance;
@@ -122,6 +123,29 @@ pub struct Core {
     /// money into pools (working capital), money into pool capacity, total pool capacity value]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub firm_log: Vec<Vec<f64>>,
+    /// AT storer diagnosis: entries [day, market, kapan price, usual price, one-off gain, convinced share, track, n records]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub storer_entry_log: Vec<Vec<f64>>,
+    /// AT storer diagnosis: exits [day, market, born, cap0, cash, stock value, bought qty, bought money, sold qty,
+    /// sold money (net of fee), spoiled qty, owner draw, broke 0/1]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub storer_exit_log: Vec<Vec<f64>>,
+    /// AT-C: household purse and local capital pool per port index; previous day's sinks; monthly
+    /// [day, purses (port_list order), pools]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hh_cash: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cap_pool: Vec<f64>,
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub circ_prev: IndexMap<String, f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub circuit_log: Vec<Vec<f64>>,
+    /// AT-T5: household cloth stock per port [coarse, fine] (negative = not yet set)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cloth_stock: Vec<[f64; 2]>,
+    /// AT-T8e: monthly aggregate return on storer capital per market, last 12 months
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub storer_agg: Vec<Vec<f64>>,
     /// K-041: monthly kapan price per market, last 12 months (the public "usual price" for storer entry)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub firm_px: Vec<Vec<f64>>,
@@ -295,6 +319,8 @@ impl World {
         pymath::sum(c.markets.iter().map(|m| m.money_total()))
             + pymath::sum(c.pools.iter().map(|(_, p)| p.cash))
             + pymath::sum(self.merchants.iter().map(|m| m.cash))
+            + pymath::sum(c.hh_cash.iter().copied())
+            + pymath::sum(c.cap_pool.iter().copied())
     }
 
     fn goods_totals(&self) -> Vec<(Good, f64)> {
@@ -429,6 +455,9 @@ impl World {
             }
         }
         lap.mark("monthly");
+        if self.core.cfg.money_circuit {
+            self.core.circuit_day();
+        }
         self.log_common();
     }
 

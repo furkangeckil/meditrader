@@ -270,3 +270,17 @@ Kullanıcı kararı ([M1](experiments/M1.md)):
 1. **Sinyal: girişte marj, çıkışta sicil.** Yatırımcı girişe bugünkü fiyatlarla birim marja bakarak karar verir; bu beklenti kamu siciline doğru büzülür (tüccardaki optimizer's curse düzeltmesi). Çıkış gerçekleşen 12 aylık sicile göre. Eşik: senet + lognormal prim (`convinced()`); yeni parametre yok.
 2. **Kanal: depocuda firma sayısı, havuzda kapasite.** Depocu dükkân gibi girer ve çıkar (depo = sabit büyüklükte bina; iflasta kapanır). Havuz kapasitesi sermayeyle alınır, bedava %1/ay kuralı kalkar; yatırımcı parası önce işletme sermayesine, sonra kapasiteye gider.
 3. Bayrak `firm_capital`; kapalıyken birebir regresyon. Kredi ve putting-out sonraya.
+
+## K-042 — AT tabanı C2: hinterland + ratchet kapalı + teklif tavanı
+> Tarih: 2026-12-14 · Kaynak: kullanıcı onayı (Claude'un AT önerisi) · İlgili: [AT](experiments/AT.md), K-041, S-025
+
+1. **Yeni deney tabanı C2** = FC (K-041) + üç bileşen:
+   - **Hinterland payı** (`hinterland`: buğday 0,5, arpa 0,5). Kentli tahıl tüketiminin bir kısmı tüccarın giremeyeceği yerel kanaldan gelir; kötü hasatta açık pazara taşar. **Fikir kullanıcının**, mekanizma Claude'un (geçici vekil ⚠️).
+   - **`price_discovery` kapalı.** Stok tükenince dükkânın istediği fiyat yukarı kaymaz. Claude ekledi, deneyle desteklendi.
+   - **`bid_cap` 1,0.** Dükkânın kapan teklifi kendi referansının üstüne çıkmaz. Claude ekledi, deneyle desteklendi. Tek başına güvensiz (T4a), ratchet kapalıyken güvenli.
+2. Gerekçe (AT tur 1-2):
+   - Bütün pazarlarda fiyat/ref medyanı 1,01, p99 6,8, > 3 × payı %5.
+   - Buğday p99 2,8 (tarihsel kıtlık tepesi ~2,75).
+   - Getiri %7,2, seedler arasında dar.
+   - Ticaret daha çeşitli (HHI 0,161).
+3. **Kesin değil:** üç bileşenin hepsi geçici. Sıradaki testler bu tabanın üstüne kurulur. `wtp` (S-025 ara çözümü) tabana alınmadı; üç denemede de istikrarı bozdu. S-025 açık kalıyor.

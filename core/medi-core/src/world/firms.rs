@@ -11,7 +11,7 @@
 
 use super::*;
 use crate::consts::{goods5, WAGE};
-use crate::market::{FirmBook, Storer};
+use crate::market::{FirmBook, Life, Storer};
 use crate::pymath::{exp, max, min};
 
 #[derive(Default)]
@@ -68,19 +68,62 @@ impl Core {
     fn storers_month(&mut self, mi: usize, locked: &[usize], st: &mut Month) -> Option<Vec<Option<usize>>> {
         let tpl = self.storer_tpl[mi].clone()?;
         let g = self.market_keys[mi].1;
+        // AT-A2: storage firms only for harvest goods (spices and cloth are held by merchants and producers)
+        let no_storers = self.cfg.storers_harvest_only && goods5(g).kind != crate::consts::GoodKind::Harvest;
+        if no_storers {
+            for s in self.markets[mi].storers.iter_mut() {
+                s.capacity = 0.0;
+            }
+        }
         let px = self.kapan_price[mi].unwrap_or(goods5(g).reff);
         let bond = self.cfg.bond_rate;
+        let agg = self.cfg.storer_agg_track;
+        let nm = self.markets.len();
+        // AT-T8e: value stock at the public usual price (median of the last 12 monthly kapan prices), not the spot
+        // price, which freezes at the last trade and can sit far above what the stock would fetch
+        let val = match self.firm_px.get(mi) {
+            Some(h) if agg && h.len() >= 12 => pymath::np_median(h),
+            _ => px,
+        };
+        let (mut num, mut den) = (0.0, 0.0);
         let mk = &mut self.markets[mi];
         for s in mk.storers.iter_mut() {
-            let eq = s.cash + s.stock * px;
-            s.firm.get_or_insert_with(|| FirmBook { eq_prev: eq, ..Default::default() }).close_month(eq);
+            let eq = s.cash + s.stock * val;
+            if let Some(b) = &s.firm {
+                num += eq + b.paid - b.eq_prev;
+                den += b.eq_prev;
+            }
+            let born = self.day;
+            s.firm
+                .get_or_insert_with(|| FirmBook {
+                    eq_prev: eq,
+                    life: Life { born, cap0: eq, ..Default::default() },
+                    ..Default::default()
+                })
+                .close_month(eq);
         }
         let r12s: Vec<f64> = mk.storers.iter().filter_map(|s| s.firm.as_ref().and_then(|b| b.r12())).collect();
-        let track = if r12s.is_empty() { bond } else { pymath::np_median(&r12s) };
+        let mut track = if r12s.is_empty() { bond } else { pymath::np_median(&r12s) };
+        if agg {
+            // AT-T8e: public record = aggregate return on all storer capital in this market over the last 12 months,
+            // including storers that leave this month (no survivorship bias; cf. K-025 for merchants)
+            if self.storer_agg.len() < nm {
+                self.storer_agg.resize(nm, Vec::new());
+            }
+            let h = &mut self.storer_agg[mi];
+            if den > 0.0 {
+                h.push(num / den);
+                if h.len() > 12 {
+                    h.remove(0);
+                }
+            }
+            track = if h.len() >= 12 { h.iter().fold(1.0, |a, r| a * (1.0 + r)) - 1.0 } else { bond };
+        }
 
         // exits
         let n = mk.storers.len();
         let mut keep = vec![true; n];
+        let mut broke_flag = vec![false; n];
         #[allow(clippy::needless_range_loop)] // `self` is borrowed mutably inside
         for i in 0..n {
             if locked.contains(&i) {
@@ -91,10 +134,12 @@ impl Core {
             let empty_winding = s.capacity <= 0.0 && s.stock < 1.0;
             if broke || empty_winding {
                 keep[i] = false;
+                broke_flag[i] = broke;
                 st.broke += broke as i64 as f64;
                 continue;
             }
-            let below = s.capacity > 0.0 && s.firm.as_ref().and_then(|b| b.r12()).is_some_and(|r| r < bond);
+            let below = s.capacity > 0.0
+                && s.firm.as_ref().and_then(|b| b.r12()).is_some_and(|r| r < bond - self.cfg.storer_exit_band);
             if below && self.rng.get("firm_capital").random() < self.cfg.exit_prob {
                 self.markets[mi].storers[i].capacity = 0.0; // winds down: stops buying, leaves when empty
             }
@@ -111,6 +156,27 @@ impl Core {
                     self.ledger.money_sink("firm_exit", s.cash);
                     self.ledger.goods_sink(g, "firm_exit", s.stock);
                     st.exits += 1.0;
+                    if let Some(b) = &s.firm {
+                        let l = &b.life;
+                        self.storer_exit_log.push(vec![
+                            self.day as f64,
+                            mi as f64,
+                            l.born as f64,
+                            l.cap0,
+                            s.cash,
+                            s.stock * px,
+                            l.buy_q,
+                            l.buy_v,
+                            l.sell_q,
+                            l.sell_v,
+                            l.spoil_q,
+                            l.drawn,
+                            broke_flag[i] as i64 as f64,
+                            l.con_q,
+                            l.con_v,
+                            l.con_del,
+                        ]);
+                    }
                 }
             }
             remap = Some(map);
@@ -127,7 +193,7 @@ impl Core {
         if hist.len() > 12 {
             hist.remove(0);
         }
-        if hist.len() < 12 {
+        if hist.len() < 12 || no_storers {
             return remap;
         }
         let usual = pymath::np_median(hist);
@@ -137,9 +203,11 @@ impl Core {
         let sale = usual * (1.0 + tpl.carry_per_year / 2.0);
         let gain = sale * exp(-mk.cfg.farm_spoilage_per_day * t) / (px * (1.0 + self.cfg.kapan_fee)) - 1.0;
         let belief = self.belief(0.0, gain, Some(track));
-        let share = self.convinced(belief - bond, 0.0);
-        if self.rng.get("firm_capital").random() < share {
-            let like = active.first().map(|s| (*s).clone()).unwrap_or(tpl.clone());
+        let hurdle = self.cfg.storer_sunk * (bond + 0.1);
+        let share = self.convinced(belief - bond - hurdle, 0.0);
+        let port = self.market_keys[mi].0;
+        let like = active.first().map(|s| (*s).clone()).unwrap_or(tpl.clone());
+        if self.rng.get("firm_capital").random() < share && self.draw_capital(port, tpl.working_capital, true) > 0.0 {
             let mut ns = tpl.clone();
             ns.id = format!("st{}f", self.firm_entries_total());
             ns.cash = tpl.working_capital;
@@ -150,7 +218,21 @@ impl Core {
             ns.season_sum = like.season_sum;
             ns.season_n = like.season_n;
             ns.season_pos = like.season_pos;
-            ns.firm = Some(FirmBook { eq_prev: ns.cash, ..Default::default() });
+            ns.firm = Some(FirmBook {
+                eq_prev: ns.cash,
+                life: Life { born: self.day, cap0: ns.cash, ..Default::default() },
+                ..Default::default()
+            });
+            self.storer_entry_log.push(vec![
+                self.day as f64,
+                mi as f64,
+                px,
+                usual,
+                gain,
+                share,
+                track,
+                r12s.len() as f64,
+            ]);
             self.ledger.money_source("firm_entry", ns.cash);
             self.markets[mi].storers.push(ns);
             st.entries += 1.0;
@@ -195,12 +277,28 @@ impl Core {
             let belief = self.belief(0.0, gain, Some(track));
             let share =
                 if unit_cost.is_finite() && out_bid.is_finite() { self.convinced(belief - bond, 0.0) } else { 0.0 };
+            // 1) working capital: investors fill the convinced share of the gap to 60 days of normal output
+            let wstar = 60.0 * 0.85 * self.pools[pi].1.capacity * unit_cost;
+            let want = if share > 0.0 && self.pools[pi].1.cash < wstar {
+                pymath::round((wstar - self.pools[pi].1.cash) * share) as f64
+            } else {
+                0.0
+            };
+            let inj = if want > 0.0 { self.draw_capital(p, want, false) } else { 0.0 };
+            let cap_cost_now = cap_cost;
+            let inv_want = match u {
+                Some(u) if u > 0.92 && belief > bond => {
+                    let pool = &self.pools[pi].1;
+                    let cost = pymath::round(0.01 * pool.capacity * cap_cost_now) as f64;
+                    let own = max(0.0, pymath::int(min(cost, pool.cash + inj - wstar)) as f64);
+                    pymath::round((cost - own) * share) as f64
+                }
+                _ => 0.0,
+            };
+            let inv_got = if inv_want > 0.0 { self.draw_capital(p, inv_want, true) } else { 0.0 };
             let pool = &mut self.pools[pi].1;
             let book = pool.firm.as_mut().unwrap();
-            // 1) working capital: investors fill the convinced share of the gap to 60 days of normal output
-            let wstar = 60.0 * 0.85 * pool.capacity * unit_cost;
-            if share > 0.0 && pool.cash < wstar {
-                let inj = pymath::round((wstar - pool.cash) * share) as f64;
+            if inj > 0.0 {
                 pool.cash += inj;
                 book.eq_prev += inj;
                 self.ledger.money_source("firm_entry", inj);
@@ -211,7 +309,7 @@ impl Core {
                 if u > 0.92 && belief > bond {
                     let cost = pymath::round(0.01 * pool.capacity * cap_cost) as f64;
                     let own = max(0.0, pymath::int(min(cost, pool.cash - wstar)) as f64);
-                    let inv = pymath::round((cost - own) * share) as f64;
+                    let inv = if self.cfg.money_circuit { inv_got } else { pymath::round((cost - own) * share) as f64 };
                     pool.capacity += (own + inv) / cap_cost;
                     pool.cash -= own;
                     book.eq_prev += inv;

@@ -342,6 +342,10 @@ impl World {
                 continue;
             }
             let mut nm = self.core.new_merchant(x.1, "merchants_entry");
+            // AT-C: the merchant's capital comes from the port's capital pool; none there = no entry
+            if self.core.draw_capital(x.1, nm.cash, true) <= 0.0 && nm.cash > 0.0 {
+                continue;
+            }
             self.diag_born(nm.id, x.1);
             nm.ship = Some(x.3);
             nm.v0 = self.core.value(&nm);

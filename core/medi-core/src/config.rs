@@ -243,6 +243,76 @@ pub struct Config {
     /// (early modern textile fixed capital was small next to working capital; Goldthwaite, to be checked).
     #[serde(default = "thirty")]
     pub cap_cost_days: f64,
+    /// AT-T1 (Claude): a new shop's starting capital is valued at the good's reference price instead of the current
+    /// kapan quote / cost_ref. Off = old rule (capital proportional to the current price: a money pump in price spikes).
+    #[serde(default)]
+    pub shop_entry_ref: bool,
+    /// AT-T2 (user idea, Claude design; temporary proxy ⚠️): share of urban consumption per good met by the local
+    /// hinterland (own fields, village markets, regional dealers) that long-distance merchants cannot enter. The modelled
+    /// grain economy (market demand, farm capacity, fleet plan) is scaled by (1 - h); each day households receive
+    /// h x reference consumption x the port's current harvest ratio off-market and buy only the rest in the shops.
+    /// A bad local harvest shrinks the hinterland delivery and the gap spills into the market. Empty = off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hinterland: Vec<(Good, f64)>,
+    /// AT-T2c (Claude proposal from the settlement research, proxy ⚠️): per-port hinterland share, by port id; overrides
+    /// the `hinterland` value for every good listed there. Ports not listed keep the `hinterland` value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hinterland_ports: Vec<(String, f64)>,
+    /// AT-T8 (Claude; Dixit 1989 hysteresis, proxy ⚠️): a new storer's sunk set-up cost (warehouse fit-out, licences,
+    /// connections), as a fraction of its working capital. Investors enter only if the expected return beats the bond
+    /// by the annuity of this cost (`sunk x (bond + 1/10)`, 10-year life); exit is unchanged (the cost is already sunk).
+    #[serde(default)]
+    pub storer_sunk: f64,
+    /// AT-T8c (Claude; Dixit hysteresis band, proxy ⚠️): a storer winds down only if its 12-month record is below the
+    /// bond rate by more than this band. 0 = old rule (below the bond rate).
+    #[serde(default)]
+    pub storer_exit_band: f64,
+    /// AT-T8e (Claude; diagnosis: storer records were inflated by survivorship and stale-price marking): storer books
+    /// value stock at the public usual price, and the public record used for entry is the aggregate return on all
+    /// storer capital in the market over 12 months, exits included (cf. K-025). Off = median 12-month record of live storers.
+    #[serde(default)]
+    pub storer_agg_track: bool,
+    /// AT-T9 (Claude ⚠️): a storer bids at most its normal price less half its margin (see `Core::storer_bid`).
+    #[serde(default)]
+    pub storer_buy_low: bool,
+    /// AT-T10 (Claude ⚠️): a storer does not sell below its purchase cost (see `Core::storer_floor`).
+    #[serde(default)]
+    pub storer_cost_floor: bool,
+    /// AT-A (Claude ⚠️): competitive-storage rule for storers (see `Core::storer_value`); overrides `storer_buy_low`.
+    #[serde(default)]
+    pub storer_cs: bool,
+    /// AT-A2 (Claude ⚠️): storers exist only in harvest-good markets; elsewhere they wind down and none enter.
+    #[serde(default)]
+    pub storers_harvest_only: bool,
+    /// AT-T6 (Claude; research report: Baltic grain, Cape pepper ⚠️): the world beyond the map trades in the kapan of
+    /// the listed markets: it sells any day at `imp` x reference price and buys at `exp` x reference price, up to `cap` x
+    /// the port's reference daily consumption (or market need) per day. 0 = that side off. Empty = closed map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<OutsideCfg>,
+    /// AT-T5 (Claude ⚠️): mean life of household cloth in days [coarse, fine]; purchases follow a stock adjustment
+    /// rule (replace wear + close the gap to the desired stock over `cloth_adjust_days`), so a price spike postpones
+    /// buying. None = cloth is a flow good like the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloth_life: Option<[f64; 2]>,
+    #[serde(default = "cloth_adjust_default")]
+    pub cloth_adjust_days: f64,
+    /// AT-C (user approved 2026-12-14; Claude ⚠️): closed money circuit (household purses, local capital pools; see
+    /// `world/circuit.rs`). Off = exogenous household income and investor money from outside.
+    #[serde(default)]
+    pub money_circuit: bool,
+    /// AT-C: households spend purse / this many days per day (proxy ⚠️).
+    #[serde(default = "sixty")]
+    pub hh_spend_days: f64,
+    /// AT-C: share of recycled income saved into the local capital pool (proxy ⚠️).
+    #[serde(default = "tenth")]
+    pub save_rate: f64,
+    /// AT-C: starting capital pool, in years of household income (proxy ⚠️).
+    #[serde(default = "half")]
+    pub capital_init_years: f64,
+    /// AT-T4 (Claude): highest step of a shop's kapan bid ladder, as a multiple of its reference
+    /// (`req_price / (1 + markup)`). 1.5 = old ladder (0.6 ... 1.5); 1.0 drops the steps above the reference.
+    #[serde(default = "bid_cap_default")]
+    pub bid_cap: f64,
     /// Map (M0): empty or "classic6" = the Python oracle's map; otherwise `core/maps/<name>.json` or a path.
     #[serde(default)]
     pub map: String,
@@ -263,6 +333,26 @@ fn five() -> f64 {
     5.0
 }
 
+fn sixty() -> f64 {
+    60.0
+}
+
+fn tenth() -> f64 {
+    0.1
+}
+
+fn half() -> f64 {
+    0.5
+}
+
+fn cloth_adjust_default() -> f64 {
+    180.0
+}
+
+fn bid_cap_default() -> f64 {
+    1.5
+}
+
 fn thirty() -> f64 {
     30.0
 }
@@ -280,6 +370,12 @@ impl Config {
     }
 
     /// Branches that were not ported: explicit error.
+    /// AT-T2: hinterland share of good g (0 when off).
+    pub fn h_share(&self, p: Port, g: Good) -> f64 {
+        let Some(h) = self.hinterland.iter().find(|x| x.0 == g).map(|x| x.1) else { return 0.0 };
+        self.hinterland_ports.iter().find(|x| x.0 == p.name()).map_or(h, |x| x.1)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let mut bad = Vec::new();
         let mut need = |ok: bool, what: &str| {
@@ -341,6 +437,16 @@ pub struct PortCosts {
     pub entry_duty: bool,
     /// Daily cost of ship time in decisions (crew + victuals + living + interest on ship capital + wear).
     pub time_cost: bool,
+}
+
+/// AT-T6: one outside trading point.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OutsideCfg {
+    pub port: String,
+    pub good: Good,
+    pub imp: f64,
+    pub exp: f64,
+    pub cap: f64,
 }
 
 /// S-025: reservation price distribution (interim solution; values are temporary proxies ⚠️).

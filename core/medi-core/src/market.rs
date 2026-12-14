@@ -271,6 +271,30 @@ pub struct FirmBook {
     pub eq_prev: f64,
     pub paid: f64,
     pub rets: Vec<f64>,
+    /// AT-T10: purchase cost of the stock now held (storers only)
+    #[serde(default)]
+    pub basis: f64,
+    /// AT storer diagnosis (lifetime totals): book opened on day `born` with equity `cap0`.
+    #[serde(default)]
+    pub life: Life,
+}
+
+/// AT storer diagnosis: lifetime flows of a storer (bought/sold quantity and money, spoiled stock, owner draw).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Life {
+    pub born: i64,
+    pub cap0: f64,
+    pub buy_q: f64,
+    pub buy_v: f64,
+    pub sell_q: f64,
+    pub sell_v: f64,
+    pub spoil_q: f64,
+    pub drawn: f64,
+    /// sale agreements (K-040 S1): quantity paid for, money paid, quantity delivered
+    pub con_q: f64,
+    pub con_v: f64,
+    pub con_del: f64,
 }
 
 impl FirmBook {
@@ -518,6 +542,8 @@ impl Market {
             ledger.money_sink("owner_consumption", w);
             if let Some(b) = st.firm.as_mut() {
                 b.paid += w;
+                b.life.spoil_q += loss;
+                b.life.drawn += w;
             }
         }
     }
