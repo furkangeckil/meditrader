@@ -13,6 +13,7 @@
 pub mod diag;
 mod entry;
 mod finance;
+mod firms;
 mod info;
 mod init;
 mod kapan;
@@ -114,6 +115,16 @@ pub struct Core {
     /// S1: number of sale agreements made
     #[serde(default)]
     pub contracts: i64,
+    /// K-041: storer template per market (fixed size and standard capital), kept for re-entry after the last exit
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub storer_tpl: Vec<Option<crate::market::Storer>>,
+    /// K-041: monthly record [day, storers, broke storers, storer entries, storer exits, storer cash,
+    /// money into pools (working capital), money into pool capacity, total pool capacity value]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub firm_log: Vec<Vec<f64>>,
+    /// K-041: monthly kapan price per market, last 12 months (the public "usual price" for storer entry)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub firm_px: Vec<Vec<f64>>,
     /// Measurement: monthly price / reference (`px_log`); not written to the state file (may contain NaN)
     #[serde(skip, default)]
     pub px_log: Vec<Vec<f64>>,
@@ -412,6 +423,9 @@ impl World {
             self.monthly();
             if self.core.cfg.retail_entry {
                 self.core.retail_entry_exit();
+            }
+            if self.core.cfg.firm_capital {
+                self.firm_capital();
             }
         }
         lap.mark("monthly");

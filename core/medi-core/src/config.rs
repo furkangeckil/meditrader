@@ -234,6 +234,15 @@ pub struct Config {
     /// S1 (K-040): sale agreement with local storers on arrival; paid at agreement, delivered as unloaded.
     #[serde(default)]
     pub sale_contract: bool,
+    /// K-041 (S-027): capital entry and exit for storers and producer pools. Entry on the current margin, shrunk
+    /// towards the public record; exit on the realised 12-month record. Storers: number of firms; pools: working
+    /// capital, then capacity bought with capital (replaces the free 1%/month growth).
+    #[serde(default)]
+    pub firm_capital: bool,
+    /// K-041: price of one unit of daily output capacity, in days of output at the reference price. Proxy ⚠️
+    /// (early modern textile fixed capital was small next to working capital; Goldthwaite, to be checked).
+    #[serde(default = "thirty")]
+    pub cap_cost_days: f64,
     /// Map (M0): empty or "classic6" = the Python oracle's map; otherwise `core/maps/<name>.json` or a path.
     #[serde(default)]
     pub map: String,
@@ -252,6 +261,10 @@ pub struct Config {
 
 fn five() -> f64 {
     5.0
+}
+
+fn thirty() -> f64 {
+    30.0
 }
 
 fn one() -> i64 {

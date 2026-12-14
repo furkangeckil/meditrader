@@ -263,3 +263,10 @@ Kullanıcı kararı ([M1](experiments/M1.md)):
 
    Üstel yönetim maliyeti yok. Sınır kendiliğinden oluşmalı. Düzeyler kaba ⚠️.
 9. **(2026-11-12, kullanıcı) Kâr kaydı parti başına:** her parti satılınca o partinin kârı kaydedilir. Gemi zamanı ve sabit maliyetler partilere bölünür.
+
+## K-041 — Firmalar için sermaye giriş-çıkışı (S-027)
+> Tarih: 2026-12-11 · Kaynak: kullanıcı (iki seçim); tasarım Claude · İlgili: S-027, [M2](experiments/M2.md) "S-027 tasarım önerisi"
+
+1. **Sinyal: girişte marj, çıkışta sicil.** Yatırımcı girişe bugünkü fiyatlarla birim marja bakarak karar verir; bu beklenti kamu siciline doğru büzülür (tüccardaki optimizer's curse düzeltmesi). Çıkış gerçekleşen 12 aylık sicile göre. Eşik: senet + lognormal prim (`convinced()`); yeni parametre yok.
+2. **Kanal: depocuda firma sayısı, havuzda kapasite.** Depocu dükkân gibi girer ve çıkar (depo = sabit büyüklükte bina; iflasta kapanır). Havuz kapasitesi sermayeyle alınır, bedava %1/ay kuralı kalkar; yatırımcı parası önce işletme sermayesine, sonra kapasiteye gider.
+3. Bayrak `firm_capital`; kapalıyken birebir regresyon. Kredi ve putting-out sonraya.

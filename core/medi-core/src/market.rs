@@ -258,6 +258,38 @@ pub struct Storer {
     pub season_n: i64,
     pub season_history: Vec<f64>,
     pub shade: f64,
+    /// K-041 (`firm_capital`): monthly equity record; None when the flag is off (not written to the state).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firm: Option<FirmBook>,
+}
+
+/// K-041: a firm's equity record (storer or producer pool). Return of a month =
+/// (equity now + paid to owners - equity at the start of the month) / equity at the start; capital put in
+/// by investors during the month is added to the starting equity, so it does not count as return.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FirmBook {
+    pub eq_prev: f64,
+    pub paid: f64,
+    pub rets: Vec<f64>,
+}
+
+impl FirmBook {
+    /// Closes the month at equity `eq`; keeps the last 12 monthly returns.
+    pub fn close_month(&mut self, eq: f64) {
+        if self.eq_prev > 0.0 {
+            self.rets.push((eq + self.paid - self.eq_prev) / self.eq_prev);
+            keep_last(&mut self.rets, 12);
+        }
+        self.eq_prev = eq;
+        self.paid = 0.0;
+    }
+    /// Compounded return of the last 12 months (None until 12 months are recorded).
+    pub fn r12(&self) -> Option<f64> {
+        if self.rets.len() < 12 {
+            return None;
+        }
+        Some(self.rets.iter().fold(1.0, |a, r| a * (1.0 + r)) - 1.0)
+    }
 }
 
 fn keep_last(v: &mut Vec<f64>, n: usize) {
@@ -484,6 +516,9 @@ impl Market {
             let w = st.withdrawal();
             st.cash -= w;
             ledger.money_sink("owner_consumption", w);
+            if let Some(b) = st.firm.as_mut() {
+                b.paid += w;
+            }
         }
     }
 

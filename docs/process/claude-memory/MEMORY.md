@@ -1,0 +1,10 @@
+- [Project vision](project-vision.md) — medi: 16th c. Mediterranean merchant RPG+strategy, decisions so far
+- [Experiment approach](experiment-approach.md) — D-series: structure not tuning; academic model tournaments per slot; ML calibration last
+- [Terminology rule](terminology-rule.md) — keep technical terms in original (English), don't translate
+- [Attribution rule](attribution-rule.md) — known results = "literatürde bilinen, yeniden üretildi", not our discovery
+- [Collaboration style](user-collaboration-style.md) — user wants pushback on feasibility/exploitability/clarity, Turkish
+- [Provenance rule](provenance-rule.md) — tag every mechanism with its origin; Claude-added ones are never 'settled'
+- [Doc-first context](doc-first-context.md) — autocompact 400k: write state/results to docs immediately, re-read docs on resume
+- [No over-explaining](no-over-explaining.md) — take user's analogies as intended; they flag their own uncertainty
+- [Natural emergence](natural-emergence-principle.md) — no top-down tuning; historically+economically grounded; temporary proxies flagged
+- [GitHub publication](github-publication.md) — repo mgeckil18/meditrader, all rights reserved, public only with approval

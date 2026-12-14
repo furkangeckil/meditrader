@@ -506,6 +506,9 @@ pub struct Pool {
     pub util_hist: Vec<f64>,
     pub divs: f64,
     pub reservation: f64,
+    /// K-041 (`firm_capital`): equity record; None when the flag is off (not written to the state).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firm: Option<crate::market::FirmBook>,
 }
 
 impl Pool {

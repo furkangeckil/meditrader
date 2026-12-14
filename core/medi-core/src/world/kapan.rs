@@ -257,7 +257,7 @@ impl Core {
             let desired = 0.85 + 2.0 * (margin - pool.margin_target) - 0.02 * (stock_days - 10.0);
             pool.util += pool.util_speed * (min(1.0, max(0.1, desired)) - pool.util);
             pool.util_hist.push(pool.util);
-            if first_of_month && pool.util_hist.len() >= 90 {
+            if first_of_month && pool.util_hist.len() >= 90 && !self.cfg.firm_capital {
                 let u = pymath::np_mean(&pool.util_hist[pool.util_hist.len() - 90..]);
                 if u > 0.92 && margin > pool.margin_target {
                     pool.capacity *= 1.01;
@@ -269,6 +269,9 @@ impl Core {
             if excess > 0.0 {
                 let d = pymath::int(excess * 0.01) as f64;
                 pool.cash -= d;
+                if let Some(b) = pool.firm.as_mut() {
+                    b.paid += d;
+                }
                 self.ledger.money_sink("producer_dividends", d);
             }
         }
@@ -290,8 +293,12 @@ impl World {
                 buys.push((pr, q, Who::Shop(si)));
             }
         }
+        let last_px = c.kapan_price[mi].unwrap_or(goods5(g).reff);
         for (ti, st) in c.markets[mi].storers.iter().enumerate() {
-            if st.stock > 0.0 {
+            if st.stock > 0.0 && st.capacity <= 0.0 && st.firm.is_some() {
+                // K-041: a storer winding down liquidates over ~30 days, accepting down to half the last price ⚠️
+                sells.push((0.5 * last_px, min(st.stock, max(1.0, st.stock / 30.0)), Who::Storer(ti)));
+            } else if st.stock > 0.0 {
                 sells.push((st.sell_floor(), st.stock, Who::Storer(ti)));
             }
             let q = st.buy_room(st.bid());

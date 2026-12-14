@@ -294,6 +294,7 @@ fn build_market(
             season_n: 0,
             season_history: Vec::new(),
             shade: if cfg.liquidity { cfg.storer_shade } else { 0.0 },
+            firm: None,
         });
     }
     mk
@@ -363,6 +364,7 @@ impl World {
                     util_hist: Vec::new(),
                     divs: 0.0,
                     reservation: 0.0,
+                    firm: None,
                 },
             ));
         }
@@ -509,6 +511,9 @@ impl World {
             bankruptcies: 0,
             reroutes: 0,
             contracts: 0,
+            storer_tpl: Vec::new(),
+            firm_log: Vec::new(),
+            firm_px: Vec::new(),
             px_log: Vec::new(),
             rr_log: Vec::new(),
             courier_q: Vec::new(),

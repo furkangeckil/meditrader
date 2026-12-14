@@ -372,6 +372,8 @@ Küçük limanlarda büyük parti seyrek gelir, iki varış arasında stok tüke
 
 Venedik ince kumaş atölyesi nakitsiz kaldığında girdi alamıyor, üretemiyor, nakit kazanamıyor. Fiyat referansın 21 katı olduğu halde dışarıdan sermaye ya da kredi girmiyor. Seçenekler (Claude, karar bekliyor): (a) tüccar havuzundaki gibi yatırımcı girişi (kâr fırsatına bağlı, Tobin's q); (b) atölyeye kredi (borç verenin aynı mekanizması); (c) putting-out: tüccar girdiyi kendisi alıp atölyeye işletir (tarihsel Venedik/Floransa yün sanayii, ⚠️ araştırılacak).
 
+**Karar (2026-12-11):** K-041 (girişte marj, çıkışta sicil; depocuda firma sayısı, havuzda kapasite). Uygulama sürüyor.
+
 **Genişleme (2026-11-12):** aynı tuzak depocularda da var. PF'de bile 186 depocudan 77'sinin kasası ~0; depocuya sermaye girişi/çıkışı yok (dükkânlarda var). İhracatçı taban fiyatı ve S1 sözleşmesinin zayıf karşı tarafıyla bağlantılı. Öneri (Claude): depocu, atölye, havuz için tek bir sermaye giriş-çıkış modeli. Ayrıntı: [M2 "Depocular iflas halinde"](experiments/M2.md).
 
 ## S-028 — Gemi maliyet yapısı ve sefer kısıtları

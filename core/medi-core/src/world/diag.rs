@@ -219,7 +219,7 @@ impl World {
             "trailing_end": jf(c.trailing_median), "cap": jf(cap), "rets": rets, "cred_log": cred_log,
             "dep_log": c.dep_log, "ship_log": ship_log, "ships_lost": c.ships_lost, "ship_ages": ship_ages,
             "prizes": c.prizes, "prizes_sold": c.prizes_sold,
-            "reroutes": c.reroutes, "rr_log": c.rr_log, "contracts": c.contracts,
+            "reroutes": c.reroutes, "rr_log": c.rr_log, "contracts": c.contracts, "firm_log": c.firm_log,
             "ledger": &c.ledger, "flows": c.flows.0.iter().map(|(k, v)| json!([k.0, k.1, k.2, k.3, jf(*v)])).collect::<Vec<_>>(),
             "px_log": c.px_log.iter().map(|r| r.iter().map(|&x| jf(x)).collect::<Vec<_>>()).collect::<Vec<_>>(),
             "market_keys": c.market_keys.iter().map(|k| (k.0, k.1)).collect::<Vec<_>>(),
